@@ -130,8 +130,7 @@ object AckHandlersPoolTest : Spek({
             }
 
             it("survives the only handler leaving the pool while it is being taken out") {
-                // KMA-1427, the same stop as the message pool's: toList() saw one id and then called
-                // next() on an iterator that had none left, because an answer had removed it.
+                // KMA-1427, the same stop as the message pool's: see pooledIds().
                 val pool = AckHandlersPool(Dispatchers.Unconfined)
                 // Not a mock: a mock records every call, and this one is called for each turn.
                 val handler = object : CoAPHandler {

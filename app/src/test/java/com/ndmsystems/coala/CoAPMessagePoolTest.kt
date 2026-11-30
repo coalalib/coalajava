@@ -300,10 +300,7 @@ object CoAPMessagePoolTest : Spek({
         }
 
         it("survives the only message leaving the pool while it is being taken out") {
-            // KMA-1427: a stop runs on the main thread, from Application.onStop. It copied the ids
-            // with toList(), which for a single entry reads the size and then calls next() without
-            // asking hasNext(). An answer taking that one message out in between threw
-            // NoSuchElementException out of the stop, and the app crashed going to the background.
+            // KMA-1427, a crash going to the background: see clear().
             val pool = CoAPMessagePool(mockk(relaxed = true), PARAMS, errorDispatcher = Dispatchers.Unconfined)
             val answered = message()
 
