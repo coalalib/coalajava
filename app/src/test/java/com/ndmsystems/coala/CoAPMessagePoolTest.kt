@@ -12,6 +12,7 @@ import com.ndmsystems.coala.message.CoAPMessageCode
 import com.ndmsystems.coala.message.CoAPMessageType
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -296,6 +297,22 @@ object CoAPMessagePoolTest : Spek({
 
                 assertEquals(sameToken.id, pool.getSourceMessageByToken(sameToken.hexToken)?.id)
             }
+        }
+
+        it("survives the only message leaving the pool while it is being taken out") {
+            // KMA-1427, a crash going to the background: see clear().
+            val pool = CoAPMessagePool(mockk(relaxed = true), PARAMS, errorDispatcher = Dispatchers.Unconfined)
+            val answered = message()
+
+            val failure = raceUntilFailure(
+                interference = {
+                    pool.add(answered)
+                    pool.remove(answered)
+                },
+                action = { pool.clear(CoalaStoppedException("Coala stopped")) },
+            )
+
+            assertNull(failure, "the stop threw $failure")
         }
     }
 
