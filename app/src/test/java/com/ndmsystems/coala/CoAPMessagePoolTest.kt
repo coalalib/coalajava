@@ -12,6 +12,7 @@ import com.ndmsystems.coala.message.CoAPMessageCode
 import com.ndmsystems.coala.message.CoAPMessageType
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -296,6 +297,25 @@ object CoAPMessagePoolTest : Spek({
 
                 assertEquals(sameToken.id, pool.getSourceMessageByToken(sameToken.hexToken)?.id)
             }
+        }
+
+        it("survives the only message leaving the pool while it is being taken out") {
+            // KMA-1427: a stop runs on the main thread, from Application.onStop. It copied the ids
+            // with toList(), which for a single entry reads the size and then calls next() without
+            // asking hasNext(). An answer taking that one message out in between threw
+            // NoSuchElementException out of the stop, and the app crashed going to the background.
+            val pool = CoAPMessagePool(mockk(relaxed = true), PARAMS, errorDispatcher = Dispatchers.Unconfined)
+            val answered = message()
+
+            val failure = raceUntilFailure(
+                interference = {
+                    pool.add(answered)
+                    pool.remove(answered)
+                },
+                action = { pool.clear(CoalaStoppedException("Coala stopped")) },
+            )
+
+            assertNull(failure, "the stop threw $failure")
         }
     }
 

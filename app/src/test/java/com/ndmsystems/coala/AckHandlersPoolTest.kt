@@ -7,6 +7,7 @@ import com.ndmsystems.coala.message.CoAPMessageCode
 import com.ndmsystems.coala.message.CoAPMessageType
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
@@ -126,6 +127,27 @@ object AckHandlersPoolTest : Spek({
                     assertNotNull(pool[MESSAGE_ID + 1], "the handler added after the clear was dropped")
                     verify(inverse = true) { addedAfter.onAckError(any()) }
                 }
+            }
+
+            it("survives the only handler leaving the pool while it is being taken out") {
+                // KMA-1427, the same stop as the message pool's: toList() saw one id and then called
+                // next() on an iterator that had none left, because an answer had removed it.
+                val pool = AckHandlersPool(Dispatchers.Unconfined)
+                // Not a mock: a mock records every call, and this one is called for each turn.
+                val handler = object : CoAPHandler {
+                    override fun onMessage(message: CoAPMessage, error: String?) = Unit
+                    override fun onAckError(error: String) = Unit
+                }
+
+                val failure = raceUntilFailure(
+                    interference = {
+                        pool.add(MESSAGE_ID, handler)
+                        pool.remove(MESSAGE_ID)
+                    },
+                    action = { pool.clear(IllegalStateException("transport stopped")) },
+                )
+
+                assertNull(failure, "the stop threw $failure")
             }
 
             it("falls back to a placeholder when the reason has no message") {

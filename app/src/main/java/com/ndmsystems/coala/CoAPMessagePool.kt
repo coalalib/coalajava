@@ -249,9 +249,14 @@ class CoAPMessagePool(
      * That job used to empty the pool as well, after the handlers. A restart stops and starts coala
      * back to back, so a request sent in between was emptied with the rest: never sent, never
      * answered, and never expired either, since only a pooled message expires.
+     *
+     * The keys are walked, not copied with toList(): for a single entry that reads the size and then
+     * calls next() without asking hasNext(), so an answer taking the one message out in between threw
+     * NoSuchElementException out of the stop - which runs on the main thread, from the app going to
+     * the background (KMA-1427). The pool's iterator does not mind entries leaving under it.
      */
     fun clear(exception: BaseCoalaThrowable) {
-        val cleared = pool.keys.toList().mapNotNull { pool.remove(it) }
+        val cleared = pool.keys.mapNotNull { pool.remove(it) }
         // Every token whose message is gone, as clearing the whole map did. A message added meanwhile
         // is pooled before its token is mapped, so it keeps its mapping.
         messageIdForToken.values.removeAll { !pool.containsKey(it) }

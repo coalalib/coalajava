@@ -64,11 +64,15 @@ class AckHandlersPool(
      * The ids pooled now. ExpiringMap does not guard its key iterator against an add, a remove or an
      * expiry on another thread, and a stop must not fail half-way on that: the pass is made again
      * until one completes.
+     *
+     * Walked with hasNext(), not copied with toList(): for a single entry that reads the size and
+     * then calls next() unasked, and once an answer has taken the one handler out, the iterator has
+     * nothing to give - NoSuchElementException out of a stop on the main thread (KMA-1427).
      */
     private fun pooledIds(): List<Int> {
         while (true) {
             try {
-                return pool.keys.toList()
+                return buildList { for (id in pool.keys) add(id) }
             } catch (changed: ConcurrentModificationException) {
                 // Changed under the pass; take it again.
             }
