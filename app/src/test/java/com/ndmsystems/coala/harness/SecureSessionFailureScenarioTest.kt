@@ -2,6 +2,7 @@
 
 package com.ndmsystems.coala.harness
 
+import com.ndmsystems.coala.CoAPHandler.AckError
 import com.ndmsystems.coala.crypto.Curve25519
 import com.ndmsystems.coala.exceptions.PeerPublicKeyMismatchException
 import com.ndmsystems.coala.layers.response.ResponseHandler
@@ -81,6 +82,51 @@ object SecureSessionFailureScenarioTest : Spek({
                 advanceUntilIdle()
 
                 assertNull(harness.messagePool[request.id], "a request to a peer we cannot verify must not go out")
+            }
+        }
+    }
+
+    describe("requests queued behind a handshake that ended on a key mismatch") {
+
+        it("fails each one that expected another key with the key mismatch, like the first") {
+            // Which request starts the handshake is an accident of ordering. A caller that reacts
+            // to an unreachable peer must not do so for a peer that answered with the wrong key.
+            runScenario { harness ->
+                val expectedKey = Curve25519().publicKey
+                val handlers = List(3) { mockk<ResponseHandler>(relaxed = true) }
+                handlers.forEach { handler ->
+                    val request = secureRequest().apply {
+                        responseHandler = handler
+                        peerPublicKey = expectedKey
+                    }
+                    harness.securityLayer.onSend(request, addressRef())
+                }
+                val hello = harness.transport.sent.first()
+
+                harness.securityLayer.onReceive(peerHelloFor(hello), addressRef())
+                advanceUntilIdle()
+
+                handlers.forEach { handler ->
+                    verify { handler.onError(match { it is PeerPublicKeyMismatchException }) }
+                    verify(exactly = 0) { handler.onError(match { it is AckError }) }
+                }
+            }
+        }
+
+        it("keeps the plain error for one that expected no particular key") {
+            // Nothing it asked for was violated: for this request the session just did not start.
+            runScenario { harness ->
+                val first = secureRequest().apply { peerPublicKey = Curve25519().publicKey }
+                val queued = mockk<ResponseHandler>(relaxed = true)
+                harness.securityLayer.onSend(first, addressRef())
+                harness.securityLayer.onSend(secureRequest().apply { responseHandler = queued }, addressRef())
+                val hello = harness.transport.sent.first()
+
+                harness.securityLayer.onReceive(peerHelloFor(hello), addressRef())
+                advanceUntilIdle()
+
+                verify { queued.onError(match { it is AckError }) }
+                verify(exactly = 0) { queued.onError(match { it is PeerPublicKeyMismatchException }) }
             }
         }
     }

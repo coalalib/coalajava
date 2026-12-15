@@ -150,7 +150,7 @@ class SecurityLayer(private val messagePool: CoAPMessagePool,
                                 )
                                 removeSessionForAddress(message)
                                 throwMismatchKeysError(message, receiverAddress)
-                                removePendingMessagesByAddress(receiverAddress, "Client hello keys mismatch")
+                                removePendingMessagesByAddress(receiverAddress, "Client hello keys mismatch", publicKey)
                             }
                         } else {
                             LogHelper.i("Client hello failed", mapOf(LogKeys.ERROR to error))
@@ -212,9 +212,12 @@ class SecurityLayer(private val messagePool: CoAPMessagePool,
                 "Can't create session: peer public key mismatch",
                 mapOf(LogKeys.ADDRESS to receiverAddress.toString())
             )
-            responseHandler.onError(PeerPublicKeyMismatchException(errorText).setMessageDeliveryInfo(client.getMessageDeliveryInfo(message)))
+            responseHandler.onError(peerPublicKeyMismatch(message, errorText))
         }
     }
+
+    private fun peerPublicKeyMismatch(message: CoAPMessage, errorText: String) =
+        PeerPublicKeyMismatchException(errorText).setMessageDeliveryInfo(client.getMessageDeliveryInfo(message))
 
     private fun addMessageToPending(message: CoAPMessage) {
         LogHelper.d("Add message to pending pool", mapOf(LogKeys.COAP_MESSAGE_ID to message.id))
@@ -222,7 +225,14 @@ class SecurityLayer(private val messagePool: CoAPMessagePool,
         synchronized(pendingMessages) { pendingMessages.add(message) }
     }
 
-    private fun removePendingMessagesByAddress(address: InetSocketAddress?, error: String) {
+    /**
+     * Fails everything queued for [address]. With [answeredPeerPublicKey], the key the peer answered
+     * the handshake with, a request that expected another key fails with
+     * [PeerPublicKeyMismatchException], as the request that started the handshake does: which of
+     * them started it is an accident of ordering, and the caller must be able to tell a wrong key
+     * from a peer that does not answer.
+     */
+    private fun removePendingMessagesByAddress(address: InetSocketAddress?, error: String, answeredPeerPublicKey: ByteArray? = null) {
         LogHelper.d("removePendingMessagesByAddress", mapOf(LogKeys.ADDRESS to address.toString()))
         synchronized(pendingMessages) {
             val it = pendingMessages.iterator()
@@ -230,6 +240,8 @@ class SecurityLayer(private val messagePool: CoAPMessagePool,
                 val message = it.next()
                 if (address == null || message.address == address) {
                     val errorText = "Can't create session with: " + (address?.toString() ?: "null") + ", $error"
+                    val expectedOtherKey = answeredPeerPublicKey != null && message.peerPublicKey != null &&
+                        !Arrays.equals(message.peerPublicKey, answeredPeerPublicKey)
                     pendingErrorScope.launch {
                         ackHandlersPool.raiseAckError(message, errorText)
                         val responseHandler = message.responseHandler
@@ -238,7 +250,7 @@ class SecurityLayer(private val messagePool: CoAPMessagePool,
                                 "Can't create session, failing the pending message",
                                 mapOf(LogKeys.ADDRESS to address.toString(), LogKeys.ERROR to error)
                             )
-                            responseHandler.onError(AckError(errorText))
+                            responseHandler.onError(if (expectedOtherKey) peerPublicKeyMismatch(message, errorText) else AckError(errorText))
                         }
                     }
                     it.remove()
