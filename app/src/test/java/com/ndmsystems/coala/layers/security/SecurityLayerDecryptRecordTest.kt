@@ -86,12 +86,13 @@ object SecurityLayerDecryptRecordTest : Spek({
             assertFalse(shouldContinue)
         }
 
-        it("writes one record about it, the warning that answers it, with the cipher's reason") {
+        it("writes one record about it, the warning that answers it, with the cipher's reason, and no error") {
             val record = records.single { it.message.contains("decrypt", ignoreCase = true) }
 
             assertEquals(LogRecord(LogHelper.LogLevel.WARNING, "Can't decrypt, sending SessionExpired", record.fields), record)
             val reason = record.fields[LogKeys.ERROR]?.toString().orEmpty()
             assertTrue(reason.contains("Couldn't validate GCM authentication tag"), "the reason was $reason")
+            assertTrue(records.none { it.level == LogHelper.LogLevel.ERROR }, "an error record about a stale session: $records")
         }
     }
 })
