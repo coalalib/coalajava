@@ -58,7 +58,7 @@ class AesGcm(key: ByteArray) {
         val result = try {
             cipher!!.doFinal(input)
         } catch (e: java.lang.Exception) {
-            // No key in the text: Aead logs this message at ERROR, which release uploads.
+            // No key in the text: the record of a message that does not decrypt carries this message, and release uploads it.
             throw Exception(
                 "${e.javaClass}:Couldn't validate GCM authentication tag when decode, length of the data: " + cipherText.size +
                     ", error: " + e.message,

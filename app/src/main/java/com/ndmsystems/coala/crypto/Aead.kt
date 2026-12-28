@@ -38,17 +38,25 @@ class Aead(peerKey: ByteArray, myKey: ByteArray, peerIV: ByteArray, myIV: ByteAr
         decryptor = AesGcm(this.peerKey)
     }
 
-    fun decrypt(cipherText: ByteArray, counter: Int, associatedData: ByteArray?): ByteArray? {
+    /**
+     * Opens [cipherText], or null when it does not authenticate: a stale session, a peer on other keys.
+     *
+     * Says nothing itself. A message that does not decrypt is one event, and the layer that answers it
+     * writes the one record about it; [onFailure] hands that record the cipher's reason and the nonce
+     * that was tried.
+     */
+    @JvmOverloads
+    fun decrypt(
+        cipherText: ByteArray,
+        counter: Int,
+        associatedData: ByteArray?,
+        onFailure: (Map<String, Any?>) -> Unit = {}
+    ): ByteArray? {
+        val nonce = makeNonce(peerIV, counter)
         return try {
-            decryptor.open(cipherText, makeNonce(peerIV, counter), associatedData)
+            decryptor.open(cipherText, nonce, associatedData)
         } catch (e: Exception) {
-            LogHelper.e(
-                "Can't decrypt",
-                mapOf(
-                    LogKeys.ERROR to e.message,
-                    "nonce" to Hex.encodeHexString(makeNonce(peerIV, counter))
-                )
-            )
+            onFailure(mapOf(LogKeys.ERROR to e.message, "nonce" to Hex.encodeHexString(nonce)))
             null
         }
     }

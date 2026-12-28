@@ -26,15 +26,18 @@ object EncryptionHelper {
         }
     }
 
+    /**
+     * Decrypts [message] in place and says whether its body did.
+     *
+     * A body that does not decrypt is not logged here: the caller answers it (SecurityLayer sends
+     * SessionExpired) and writes the one record about it, with [onFailure]'s fields for the reason.
+     */
     @JvmStatic
-    fun decrypt(message: CoAPMessage, aead: Aead): Boolean {
+    @JvmOverloads
+    fun decrypt(message: CoAPMessage, aead: Aead, onFailure: (Map<String, Any?>) -> Unit = {}): Boolean {
         if (message.payload != null) {
-            val newPayload = aead.decrypt(message.payload!!.content, message.id, null)
+            val newPayload = aead.decrypt(message.payload!!.content, message.id, null, onFailure)
             if (newPayload == null) {
-                LogHelper.e(
-                    "Can't decrypt message",
-                    mapOf(LogKeys.COAP_MESSAGE_ID to message.id, LogKeys.COAP_TOKEN to message.hexToken)
-                )
                 message.payload = null
                 return false
             }
@@ -46,11 +49,19 @@ object EncryptionHelper {
 
     private fun decryptOptions(message: CoAPMessage, aead: Aead) {
         if (message.hasOption(CoAPMessageOptionCode.OptionCoapsURI)) {
-            val uriBytes = aead.decrypt(message.getOption(CoAPMessageOptionCode.OptionCoapsURI)!!.toBytes(), message.id, null)
+            var failure: Map<String, Any?> = emptyMap()
+            val uriBytes = aead.decrypt(message.getOption(CoAPMessageOptionCode.OptionCoapsURI)!!.toBytes(), message.id, null) {
+                failure = it
+            }
             if (uriBytes != null) {
                 message.setURI(String(uriBytes))
                 message.removeOption(CoAPMessageOptionCode.OptionCoapsURI)
-            } else LogHelper.w("OptionCoapsURI empty after decrypt")
+            } else {
+                LogHelper.w(
+                    "OptionCoapsURI empty after decrypt",
+                    mapOf(LogKeys.COAP_MESSAGE_ID to message.id, LogKeys.COAP_TOKEN to message.hexToken) + failure
+                )
+            }
         }
     }
 }
