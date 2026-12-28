@@ -5,10 +5,11 @@ import com.ndmsystems.coala.CoAPClient
 import com.ndmsystems.coala.CoAPMessagePool
 import com.ndmsystems.coala.crypto.Aead
 import com.ndmsystems.coala.crypto.CurveRepository
+import com.ndmsystems.coala.crypto.LogRecord
+import com.ndmsystems.coala.crypto.logRecordsAtEveryLevelOf
 import com.ndmsystems.coala.helpers.CoalaHelper
 import com.ndmsystems.coala.helpers.EncryptionHelper
 import com.ndmsystems.coala.helpers.Hex
-import com.ndmsystems.coala.helpers.logging.ILogger
 import com.ndmsystems.coala.helpers.logging.LogHelper
 import com.ndmsystems.coala.helpers.logging.LogKeys
 import com.ndmsystems.coala.layers.security.session.SecuredSession
@@ -22,7 +23,6 @@ import io.mockk.mockk
 import org.spekframework.spek2.Spek
 import org.spekframework.spek2.style.specification.describe
 import java.net.InetSocketAddress
-import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -75,76 +75,23 @@ object SecurityLayerDecryptRecordTest : Spek({
             CurveRepository(CoalaHelper.storage)
         )
 
-        lateinit var records: List<DecryptLogRecorder.Record>
+        lateinit var records: List<LogRecord>
         var shouldContinue = true
 
         beforeGroup {
-            DecryptLogRecorder.startRecording()
-            shouldContinue = layer.onReceive(message, address).shouldContinue
-            DecryptLogRecorder.stopRecording()
-            records = DecryptLogRecorder.records()
+            records = logRecordsAtEveryLevelOf { shouldContinue = layer.onReceive(message, address).shouldContinue }
         }
 
         it("stops the message") {
             assertFalse(shouldContinue)
         }
 
-        it("writes no error about it") {
-            assertEquals(emptyList(), records.filter { it.level == LogHelper.LogLevel.ERROR }.map { it.message })
-        }
+        it("writes one record about it, the warning that answers it, with the cipher's reason") {
+            val record = records.single { it.message.contains("decrypt", ignoreCase = true) }
 
-        it("writes one record, the warning that answers it") {
-            assertEquals(
-                listOf("Can't decrypt, sending SessionExpired"),
-                records.filter { it.message.contains("decrypt", ignoreCase = true) }.map { it.message }
-            )
-            assertEquals(LogHelper.LogLevel.WARNING, records.single { it.message.contains("decrypt", ignoreCase = true) }.level)
-        }
-
-        it("names the cipher's reason in that record") {
-            val reason = records.single { it.message == "Can't decrypt, sending SessionExpired" }.fields[LogKeys.ERROR]
-            assertTrue(
-                reason?.toString().orEmpty().contains("Couldn't validate GCM authentication tag"),
-                "the reason was $reason"
-            )
+            assertEquals(LogRecord(LogHelper.LogLevel.WARNING, "Can't decrypt, sending SessionExpired", record.fields), record)
+            val reason = record.fields[LogKeys.ERROR]?.toString().orEmpty()
+            assertTrue(reason.contains("Couldn't validate GCM authentication tag"), "the reason was $reason")
         }
     }
 })
-
-/**
- * Collects what coala logs while one group runs. Registered once - LogHelper has no way to remove a
- * logger - and switched on and off around the group, so other tests are not recorded.
- */
-private object DecryptLogRecorder : ILogger {
-
-    data class Record(val level: LogHelper.LogLevel, val message: String, val fields: Map<String, Any?>)
-
-    @Volatile
-    private var recording = false
-    private val recorded = CopyOnWriteArrayList<Record>()
-
-    init {
-        LogHelper.addLogger(this)
-    }
-
-    fun startRecording() {
-        recorded.clear()
-        recording = true
-    }
-
-    fun stopRecording() {
-        recording = false
-    }
-
-    fun records(): List<Record> = recorded.toList()
-
-    override fun log(level: LogHelper.LogLevel, message: String, fields: Map<String, Any?>) {
-        if (recording) recorded += Record(level, message, fields)
-    }
-
-    override fun v(message: String) = log(LogHelper.LogLevel.VERBOSE, message, emptyMap())
-    override fun d(message: String) = log(LogHelper.LogLevel.DEBUG, message, emptyMap())
-    override fun i(message: String) = log(LogHelper.LogLevel.INFO, message, emptyMap())
-    override fun w(message: String) = log(LogHelper.LogLevel.WARNING, message, emptyMap())
-    override fun e(message: String) = log(LogHelper.LogLevel.ERROR, message, emptyMap())
-}

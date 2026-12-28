@@ -151,7 +151,7 @@ object AeadTest : Spek({
             val (_, server) = peerPair()
             var reported: Map<String, Any?> = emptyMap()
 
-            val records = logRecordsOf {
+            val records = logRecordsAtEveryLevelOf {
                 assertNull(server.decrypt("not ciphertext at all".toByteArray(), COUNTER, null) { reported = it })
             }
 
