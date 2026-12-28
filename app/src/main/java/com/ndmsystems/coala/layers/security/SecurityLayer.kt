@@ -83,11 +83,14 @@ class SecurityLayer(private val messagePool: CoAPMessagePool,
                 sendSessionError(message, senderAddress, CoAPMessageOptionCode.OptionSessionNotFound)
                 return LayersStack.LayerResult(false)
             }
-            val decryptResult = EncryptionHelper.decrypt(message, session.aead!!)
+            var decryptFailure: Map<String, Any?> = emptyMap()
+            val decryptResult = EncryptionHelper.decrypt(message, session.aead!!) { decryptFailure = it }
             if (decryptResult) {
                 message.peerPublicKey = session.peerPublicKey
             } else {
                 removeSessionForAddressIfNotInProgress(mainMessage ?: message)
+                // The one record of a message that does not decrypt: the cipher's reason comes with it,
+                // nothing below writes one of its own.
                 LogHelper.w(
                     "Can't decrypt, sending SessionExpired",
                     mapOf(
@@ -95,7 +98,7 @@ class SecurityLayer(private val messagePool: CoAPMessagePool,
                         "coap_main_message" to mainMessage?.let {
                             LogLayer.getStringToPrintReceivedMessage(it, senderAddressReference)
                         }
-                    )
+                    ) + decryptFailure
                 )
                 mainMessage?.let { addMessageToPending(it) }
                 sendSessionError(message, senderAddress, CoAPMessageOptionCode.OptionSessionExpired)

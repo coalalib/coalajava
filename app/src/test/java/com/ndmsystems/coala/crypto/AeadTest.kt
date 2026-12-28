@@ -143,20 +143,25 @@ object AeadTest : Spek({
             assertNotNull(server.decrypt(sealed!!, COUNTER, null))
         }
 
-        it("keeps the session keys out of the error it logs") {
-            // The failure is an ERROR, a level release uploads, and the cipher's message used to
-            // carry the key in hex. LogSanitizer cannot catch that: a bare hex run inside free text
-            // has no shape to match, so the value must not be written in the first place.
+        it("keeps the session keys out of what it reports about a failure") {
+            // The reason goes into SecurityLayer's "Can't decrypt" warning, a level release uploads,
+            // and the cipher's message used to carry the key in hex. LogSanitizer cannot catch that: a
+            // bare hex run inside free text has no shape to match, so the value must not be in it in
+            // the first place.
             val (_, server) = peerPair()
+            var reported: Map<String, Any?> = emptyMap()
 
-            val records = logRecordsOf { server.decrypt("not ciphertext at all".toByteArray(), COUNTER, null) }
-
-            val written = records.joinToString(" ") { (message, fields) -> "$message $fields" }
-            listOf(clientKey(), serverKey()).map(::encodeHexString).forEach { key ->
-                assertFalse(written.contains(key), "a session key reached the log: $written")
+            val records = logRecordsOf {
+                assertNull(server.decrypt("not ciphertext at all".toByteArray(), COUNTER, null) { reported = it })
             }
-            // Not by logging nothing: a failed decrypt is what marks a session as gone stale.
-            assertTrue(records.isNotEmpty())
+
+            listOf(clientKey(), serverKey()).map(::encodeHexString).forEach { key ->
+                assertFalse("$reported".contains(key), "a session key is in the failure: $reported")
+            }
+            // Not by reporting nothing: a failed decrypt is what marks a session as gone stale.
+            assertTrue(reported.isNotEmpty())
+            // And the record is the caller's to write, once: Aead adds none of its own.
+            assertTrue(records.isEmpty(), "Aead logged the failure itself: $records")
         }
 
         it("does not print its keys when turned into a string") {
